@@ -64,7 +64,8 @@ def render_portrait(theme: dict, art: list[str]) -> str:
     text_w = cols * cw
     W = int(text_w + pad * 2)
     H = int(top + len(art) * lh + 34)
-    row_t = 0.06
+    char_t = 0.0016  # seconds per character (~7s for the whole portrait)
+    row_gap = 0.02  # pause at each line break
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
         f'font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">',
@@ -76,26 +77,50 @@ def render_portrait(theme: dict, art: list[str]) -> str:
         f'<text x="{W / 2}" y="19" fill="{theme["dim"]}" font-size="12" text-anchor="middle">'
         f'nevil@github: ~$ cat portrait.txt</text>',
     ]
+    # Typewriter: rows are printed one after another, one character at a time, with a
+    # block cursor riding along. Every animation starts at 0s and holds its "hidden"
+    # value until its row's turn, so nothing flashes before it is typed. Without SMIL
+    # the clips keep their full width, so the portrait still shows.
+    t = 0.4  # short pause after the command line before output starts
     for i, line in enumerate(art):
         y = top + i * lh
-        begin = f"{i * row_t:.2f}s"
-        # Clip grows left to right so the row appears to be typed. Without SMIL the
-        # clip keeps its full width, so the portrait still shows.
+        lead = len(line) - len(line.lstrip(" "))
+        n = len(line) - lead
+        row_dur = max(char_t * 4, n * char_t)
+        start, end = t, t + row_dur
+        t = end + row_gap
+        if n == 0:
+            continue
+        # Discrete steps: width 0 until the row starts, then one character per step.
+        widths = [0] + [(lead + k) * cw for k in range(1, n + 1)]
+        times = [0.0] + [start + (k - 1) * row_dur / n for k in range(1, n + 1)]
+        total = max(times[-1] + 0.001, 0.001)
+        key = ";".join(f"{x / total:.4f}" for x in times)
         out.append(
             f'<clipPath id="c{i}"><rect x="{pad}" y="{y - lh + 2}" width="{text_w + 2:.0f}" height="{lh}">'
-            f'<animate attributeName="width" values="0;{text_w + 2:.0f}" begin="{begin}" dur="{row_t * 1.6:.2f}s" fill="freeze"/>'
+            f'<animate attributeName="width" values="{";".join(str(w) for w in widths)}" keyTimes="{key}" '
+            f'dur="{total:.3f}s" calcMode="discrete" fill="freeze"/>'
             f'</rect></clipPath>'
             f'<text clip-path="url(#c{i})" x="{pad}" y="{y}" fill="{theme["text"]}" font-size="{fs}" '
             f'textLength="{len(line) * cw}" lengthAdjust="spacing" '
             f'xml:space="preserve">{escape(line)}</text>'
         )
-    done = len(art) * row_t
+        # Cursor for this row: hidden, visible while the row types, hidden again.
+        xs = [pad + w for w in widths]
+        out.append(
+            f'<rect x="{pad}" y="{y - 11}" width="7" height="13" fill="{theme["accent"]}" opacity="0">'
+            f'<animate attributeName="x" values="{";".join(str(x) for x in xs)}" keyTimes="{key}" '
+            f'dur="{total:.3f}s" calcMode="discrete" fill="freeze"/>'
+            f'<animate attributeName="opacity" values="0;1;0" keyTimes="0;{start / (end + 0.001):.4f};1" '
+            f'dur="{end + 0.001:.3f}s" calcMode="discrete" fill="freeze"/></rect>'
+        )
+    done = t
     py = top + len(art) * lh + 12
     out.append(
         f'<text x="{pad}" y="{py}" font-size="12"><tspan fill="{theme["accent"]}">nevil@github</tspan>'
         f'<tspan fill="{theme["dim"]}">:</tspan><tspan fill="{theme["key"]}">~</tspan>'
         f'<tspan fill="{theme["dim"]}">$ </tspan></text>'
-        f'<rect x="{pad + 15 * cw:.1f}" y="{py - 10}" width="7" height="13" fill="{theme["text"]}">'
+        f'<rect x="{pad + 15 * cw:.1f}" y="{py - 10}" width="7" height="13" fill="{theme["text"]}" opacity="0">'
         f'<animate attributeName="opacity" values="1;0;1" dur="1s" begin="{done:.2f}s" repeatCount="indefinite"/></rect>'
     )
     out.append("</svg>")
